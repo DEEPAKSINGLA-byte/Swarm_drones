@@ -11,11 +11,22 @@ def apply_battery_degradation(drone):
     # Battery can never exceed the new degraded capacity
     drone.battery = min(drone.battery, drone.battery_capacity)
 
-def calculate_charge_time(drone):
-    missing_fraction = (
-        drone.battery_capacity - drone.battery
-    ) / drone.battery_capacity
-    return FULL_CHARGE_TIME * missing_fraction
+def calculate_charge_time(capacity, battery, target_battery):
+    start = max(0.0, battery)
+    target = max(start, min(target_battery, capacity))
+    if start >= target:
+        return 0.0
+        
+    def time_from_zero(b):
+        b = min(b, capacity - 1e-4)
+        cc_limit = 0.8 * capacity
+        cc_rate = cc_limit / 1200.0
+        if b <= cc_limit:
+            return max(0.0, b) / cc_rate
+        cv_target = (capacity - b) / (0.2 * capacity)
+        return 1200.0 + (-math.log(max(cv_target, 1e-9)) / (1.0 / 300.0))
+        
+    return time_from_zero(target) - time_from_zero(start)
 
 def get_free_charging_pad(charging_pads):
     for pad_id, drone_id in charging_pads.items():
@@ -34,11 +45,34 @@ def start_charging(drone, charging_pads):
 
 def update_charging(drone, dt, charging_pads):
     drone.target_battery = min(drone.target_battery, drone.battery_capacity)
-    charge_rate = drone.battery_capacity / FULL_CHARGE_TIME
-    charged_amount = charge_rate * dt
-    drone.battery = min(drone.battery + charged_amount, drone.battery_capacity)
     
-    if drone.battery >= drone.target_battery:
+    # Non-linear CC-CV charging
+    c_max = drone.battery_capacity
+    cc_limit = 0.8 * c_max
+    cc_time = 1200.0 # 20 minutes to 80%
+    cc_rate = cc_limit / cc_time
+    k_cv = 1.0 / 300.0 # continuity constant for exponential decay
+    
+    # We must integrate over dt because dt could be large, 
+    # but for small dt, Euler method is fine. 
+    # Let's do exact integration if in CV phase to avoid overshoot.
+    if drone.battery < cc_limit:
+        # Phase 1: Constant Current
+        max_cc_charge = cc_limit - drone.battery
+        if cc_rate * dt <= max_cc_charge:
+            drone.battery += cc_rate * dt
+        else:
+            # Crosses 80% boundary during this dt
+            time_spent_in_cc = max_cc_charge / cc_rate
+            time_left_for_cv = dt - time_spent_in_cc
+            drone.battery = cc_limit
+            # Now integrate CV for the remaining time
+            drone.battery = c_max - (c_max - drone.battery) * math.exp(-k_cv * time_left_for_cv)
+    else:
+        # Phase 2: Constant Voltage (Exponential Decay)
+        drone.battery = c_max - (c_max - drone.battery) * math.exp(-k_cv * dt)
+    
+    if drone.battery >= drone.target_battery - 1e-4:
         drone.battery = drone.target_battery
         pad_id = drone.charging_pad
         if pad_id is not None:
@@ -47,13 +81,11 @@ def update_charging(drone, dt, charging_pads):
         drone.status = "IDLE"
 
 def consume_battery(drone, dt):
-    battery_used = calculate_battery_consumption(
-        dt,
-        drone.payload
-    )
-
-    drone.battery -= battery_used
-    drone.battery = max(0.0, drone.battery)
+    base_rate = get_base_consumption_rate(drone.payload)
+    new_battery = project_battery_drop(drone.battery, drone.battery_capacity, dt, base_rate)
+    
+    battery_used = drone.battery - new_battery
+    drone.battery = max(0.0, new_battery)
 
     drone.cycle_energy += battery_used
 
@@ -142,8 +174,7 @@ def plan_fleet_preparation(drones, packages, charging_pads, sim_time):
                 continue
             # Preserve the existing reserve policy but add 1% buffer to avoid floating point aborts
             target = min(required + 0.11 * drone.battery_capacity, drone.battery_capacity)
-            added_energy = max(0.0, target - drone.battery)
-            charge_seconds = added_energy / drone.battery_capacity * FULL_CHARGE_TIME
+            charge_seconds = calculate_charge_time(drone.battery_capacity, drone.battery, target)
             pad = None
             start = sim_time
             if charge_seconds > 1e-9:

@@ -22,9 +22,10 @@ def _reserve_fraction(value):
 
 
 def _package_charge_target(drone, package, reserve_fraction):
-    ideal = DroneState(id=0, x=float(BASE[0]), y=float(BASE[1]))
-    required = calculate_required_battery(ideal, package)
-    return min(drone.battery_capacity, required + reserve_fraction * drone.battery_capacity)
+    from physics import calculate_required_target_battery
+    end_battery = reserve_fraction * drone.battery_capacity
+    required_target = calculate_required_target_battery(package, drone.battery_capacity, end_battery)
+    return min(drone.battery_capacity, required_target)
 
 
 def _future_charge_target(drone, battery_at_base, packages, sim_time, reserve_fraction):
@@ -62,9 +63,8 @@ def _project_state_at_base(drone, all_packages, reasons):
 
 
 def _charge_duration(capacity, battery, target_battery):
-    """Charge duration in seconds, using the simulator's linear charge model."""
-    missing = max(0.0, target_battery - max(0.0, battery))
-    return missing / max(capacity / FULL_CHARGE_TIME, 1e-9)
+    from ..charging import calculate_charge_time
+    return calculate_charge_time(capacity, battery, target_battery)
 
 
 def _candidate_pad_wait(candidate, time_to_base, battery_at_base, target_battery,
@@ -132,7 +132,7 @@ def _candidate_pad_wait(candidate, time_to_base, battery_at_base, target_battery
 def _return_charging_forecast(drone, package, dispatch_time, launch_battery,
                               drones, packages, charging_pads, sim_time, reserve_fraction):
     ideal = DroneState(id=drone.id, x=float(BASE[0]), y=float(BASE[1]),
-                       status="RETURNING", battery_capacity=drone.battery_capacity)
+                       status="RETURNING", battery_capacity=drone.battery_capacity, battery=launch_battery)
     mission_time = calculate_mission_time(ideal, package)
     return_time = dispatch_time + mission_time
     return_battery = launch_battery - calculate_required_battery(ideal, package)
@@ -197,22 +197,30 @@ def _execute_v3_charging(drones, packages, sim_time, charging_pads, reserve_frac
             drone.target_battery = _package_charge_target(drone, package, reserve_fraction)
         else:
             drone.preparation_package = None
-            if drone.status == "WAITING_FOR_CHARGE" and drone.wait_start_time is None:
-                drone.target_battery = drone.battery_capacity
+            drone.target_battery = drone.battery_capacity
+
         drone.target_battery = min(drone.target_battery, drone.battery_capacity)
+        
         if drone.battery >= drone.target_battery - 1e-9:
             if drone.charging_pad is not None:
                 charging_pads[drone.charging_pad] = None
                 drone.charging_pad = None
             drone.status = "IDLE"
             drone.wait_start_time = None
-        elif drone.status != "IDLE" or has_plan:
+        else:
+            # If it needs battery, it enters the queue!
             if drone.status != "CHARGING":
                 drone.status = "WAITING_FOR_CHARGE"
                 if drone.wait_start_time is None:
                     drone.wait_start_time = sim_time
                 waiting.append(drone)
-    waiting.sort(key=lambda drone: (drone.wait_start_time, drone.id))
+                
+    # Priority Queue: Drones with assigned packages first, then drones with lowest battery
+    waiting.sort(key=lambda d: (
+        0 if d.preparation_package else 1,
+        d.battery
+    ))
+    
     for drone in waiting:
         free = [pad for pad, owner in charging_pads.items() if owner is None]
         if not free:

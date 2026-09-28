@@ -54,14 +54,55 @@ def move_towards(drone, target, speed, dt, sim_time, wind_events):
 
     return actual_distance, dt, False
 
-def calculate_battery_consumption(time, payload):
+def get_base_consumption_rate(payload):
     FULL_PAYLOAD = 2.5
     FULL_PAYLOAD_ENDURANCE = 25 * 60
     full_payload_rate = 100.0 / FULL_PAYLOAD_ENDURANCE
     empty_payload_rate = 0.7 * full_payload_rate
     payload_ratio = payload / FULL_PAYLOAD
-    consumption_rate = empty_payload_rate + payload_ratio * (full_payload_rate - empty_payload_rate)
-    return time * consumption_rate
+    return empty_payload_rate + payload_ratio * (full_payload_rate - empty_payload_rate)
+
+def project_battery_drop(start_battery, capacity, time, base_rate):
+    # Analytical solution to: dB/dt = -base_rate * (1 + alpha * (1 - B/C)^2)
+    if time <= 0:
+        return start_battery
+    alpha = 0.5
+    k = base_rate / capacity
+    u0 = 1.0 - (start_battery / capacity)
+    
+    sqrt_alpha = math.sqrt(alpha)
+    angle0 = math.atan(sqrt_alpha * u0)
+    angle1 = angle0 + k * time * sqrt_alpha
+    
+    # If angle1 >= pi/2, the battery completely died during this time
+    if angle1 >= math.pi / 2:
+        return 0.0
+        
+    u1 = math.tan(angle1) / sqrt_alpha
+    final_battery = capacity * (1.0 - u1)
+    return max(0.0, final_battery)
+
+def project_battery_required_from_end(end_battery, capacity, time, base_rate):
+    if time <= 0:
+        return end_battery
+    alpha = 0.5
+    k = base_rate / capacity
+    u_end = 1.0 - (end_battery / capacity)
+    
+    sqrt_alpha = math.sqrt(alpha)
+    angle_end = math.atan(sqrt_alpha * u_end)
+    
+    # Run time in reverse (subtracting from the angle decreases u, which increases battery)
+    angle_start = angle_end - k * time * sqrt_alpha
+    
+    if angle_start < 0:
+        # It's impossible to have been at 100% and dropped to end_battery in this time, 
+        # meaning even starting at 100% would result in less than end_battery.
+        return capacity * 2.0 # return an impossibly high value
+        
+    u_start = math.tan(angle_start) / sqrt_alpha
+    start_battery = capacity * (1.0 - u_start)
+    return min(capacity, start_battery)
 
 def pixels_to_meters(distance_pixels):
     PIXELS_PER_METER = 10.0
@@ -119,10 +160,32 @@ def calculate_required_battery(drone, package):
     time_to_package = to_package_meters / delivery_speed
     time_to_base = to_base_meters / return_speed
     
-    delivery_battery = calculate_battery_consumption(time_to_package, package.weight)
-    return_battery = calculate_battery_consumption(time_to_base, 0.0)
+    del_rate = get_base_consumption_rate(package.weight)
+    ret_rate = get_base_consumption_rate(0.0)
     
-    return delivery_battery + return_battery
+    batt_after_delivery = project_battery_drop(drone.battery, drone.battery_capacity, time_to_package, del_rate)
+    batt_after_return = project_battery_drop(batt_after_delivery, drone.battery_capacity, time_to_base, ret_rate)
+    
+    return drone.battery - batt_after_return
+
+def calculate_required_target_battery(package, capacity, end_battery):
+    from drone_sim import BASE
+    to_package_pixels = math.sqrt((package.x - BASE[0])**2 + (package.y - BASE[1])**2)
+    to_package_meters = pixels_to_meters(to_package_pixels)
+    
+    delivery_speed = calculate_speed(package.weight)
+    return_speed = calculate_speed(0.0)
+    
+    time_to_package = to_package_meters / delivery_speed
+    time_to_base = to_package_meters / return_speed # same distance back
+    
+    del_rate = get_base_consumption_rate(package.weight)
+    ret_rate = get_base_consumption_rate(0.0)
+    
+    # Working backwards from end_battery at base
+    batt_before_return = project_battery_required_from_end(end_battery, capacity, time_to_base, ret_rate)
+    start_battery = project_battery_required_from_end(batt_before_return, capacity, time_to_package, del_rate)
+    return start_battery
 
 def is_mission_feasible(drone, package, sim_time):
     if package.weight > 2.5:
