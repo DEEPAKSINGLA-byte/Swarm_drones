@@ -1,35 +1,79 @@
 # Drone Fleet Simulator
 
-Run commands from the repository root. Python 3.10 or newer is required.
-The `-B` flag prevents Python from generating `.pyc` cache files.
+A 2D Python simulator for testing fleet dispatch and charging-station scheduling under realistic operational constraints: strict delivery deadlines, payload-dependent speed, nonlinear battery discharge, CC-CV charging curves, battery capacity degradation, localized wind bursts, and shared charging-pad contention.
 
-## Repository layout
+All commands below should be run from the repository root with Python 3.10+. Passing `-B` prevents Python from generating `__pycache__` folders.
+
+---
+
+## Current Architecture
+
+Every simulation tick advances the fleet through a strict separation between **scheduling policy** and **physical simulation**:
+
+```text
+  Incoming Requests (deadline, weight, x, y) + Wind Field
+                           │
+                           ▼
+        assignment.schedule_packages(drones, packages, t, pads, algorithm)
+          ├── baseline : per-package greedy lowest cost (IDLE drones)
+          ├── v1       : global 1-to-1 matching with charging-risk penalty
+          ├── v2       : fleet prep planner + global matching (IDLE/CHARGING/WAITING)
+          ├── v3       : predictive airborne + pad-wait forecasting & reserve
+          └── rhta     : receding-horizon multi-trip rollout + O(R^2 C) Hungarian
+                         matching + CC-CV knee (80%) opportunistic charging & preemption
+                           │
+                           ▼
+        Physical Execution Loop (simulation.py)
+          ├── fsm.py       : DELIVERY / RETURNING transitions & abort handling
+          ├── physics.py   : wind-drifted movement & nonlinear SoC-dependent drain
+          ├── charging.py  : 3 shared pads, CC-CV charging curve, cycle degradation
+          ├── telemetry.py : in-flight SAFE / CAUTION / ABORT wind & margin checks
+          └── validate_fleet() : pad, ownership, and battery invariant assertions
+                           │
+                           ▼
+        OpenCV 2D Visualizer (drone_sim.py) & JSON Decision/Benchmark Reports
+```
+
+### Key Physical Rules
+- **Single-Hub Multi-Trip Model:** Drones launch from `BASE`, carry one package at a time (up to `2.5 kg`), drop it at the target, and fly back empty to `BASE` before picking up the next request.
+- **Nonlinear Discharge (`physics.py`):** Consumption rises with payload (`0.7×` to `1.0×` base rate) and increases nonlinearly as state-of-charge drops (`dB/dt = -rate * (1 + 0.5 * (1 - B/C)^2)`).
+- **Nonlinear CC-CV Charging & Degradation (`charging.py`):** Charging is constant-current up to `80%` capacity (`20 min`) followed by an exponential constant-voltage tail to `100%` (`40 min` full charge). Every `100%` cumulative energy cycle degrades `battery_capacity` by `0.9995×`.
+- **Shared Pad Contention & Wind:** Three shared pads serve the fleet (default 10 drones). Seeded wind bursts (`wind.py`) alter ground speed; `telemetry.py` aborts missions mid-flight if headwinds or low margins threaten safe return.
+
+---
+
+## Repository Layout
 
 ```text
 swarm_drone/
-  assignment.py              Shared scheduling entry point
-  assignment_algorithms/     Baseline, V1, V2, V3, and shared helpers
-  assignment_costs/          Features and scoring
-  simulation.py             Simulation loop and command-line interface
-  drone_sim.py              State models and OpenCV renderer
-  physics.py                Movement, energy, speed, and unit conversions
-  charging.py               Charging infrastructure used by V2
-  fsm.py                    Physical mission transitions
-  telemetry.py              Mission safety checks
-  wind.py                   Wind model
-  paths.py                  Default output locations
-scripts/                    Workload runners and saved-result analysis
-tests/                      Current tests and shock trace script
-  legacy/                   Historical FSM API tests
+  assignment.py              Shared scheduling facade (baseline, v1, v2, v3, rhta)
+  assignment_algorithms/
+    baseline.py              Greedy per-package assignment
+    v1.py                    Global matching with charging-risk penalty
+    v2.py                    Coordinated charging preparation + global matching
+    v3.py, v3_charging.py    Predictive airborne/pad forecasting + dynamic reserve
+    rhta.py                  Receding Horizon Task Assignment (multi-trip + CC-CV)
+    common.py, optimizer.py  Validation, cost matrix builder, branch-and-bound matcher
+  assignment_costs/          Feature extraction and legacy scoring functions
+  simulation.py              Main simulation loop, HARD generator, CLI, invariant checks
+  drone_sim.py               DroneState / PackageState models and OpenCV 2D renderer
+  physics.py                 Movement, speed, wind drift, nonlinear discharge math
+  charging.py                CC-CV charging physics, degradation, V2 pad planner
+  fsm.py                     Physical mission transitions (assign, complete, abort, return)
+  telemetry.py               In-flight safety monitor (SAFE / CAUTION / ABORT)
+  wind.py                    Seeded spatial/temporal wind-burst generator
+  paths.py                   Repo-relative output paths for logs and benchmarks
+scripts/                     Workload runners (extreme, hard, random, visual) & analysis.py
+tests/                       Unit, invariant, edge-case, and RHTA tests
+  legacy/                    Retained historical FSM API tests (reference only)
 results/
-  logs/                     Generated simulation reports (old 10 GB logs removed)
-  benchmarks/               New workload comparison reports
-docs/                       Historical README and change notes
-config/requirements.txt     Python dependencies
+  logs/                      Saved run decision reports
+  benchmarks/                Saved multi-algorithm comparison JSONs
+docs/                        Design evolution notes (changes.md) and historical docs
+config/requirements.txt      Python dependencies (numpy, opencv-python)
 ```
 
-Each project folder has its own file guide:
-
+Folder-level guides:
 - [Simulator package](swarm_drone/README.md)
 - [Assignment algorithms](swarm_drone/assignment_algorithms/README.md)
 - [Assignment costs](swarm_drone/assignment_costs/README.md)
@@ -38,7 +82,8 @@ Each project folder has its own file guide:
 - [Dependencies/configuration](config/README.md)
 - [Historical documentation](docs/README.md)
 - [Results](results/README.md) and [benchmark reports](results/benchmarks/README.md)
-- [Local VS Code settings](.vscode/README.md)
+
+---
 
 ## Install
 
@@ -48,92 +93,60 @@ source .venv/bin/activate
 pip install -r config/requirements.txt
 ```
 
-On another laptop, recreate `.venv` locally rather than copying the existing
-environment. On Windows, use `python` instead of `python3` and activate with
-`.venv\Scripts\Activate.ps1` in PowerShell rather than `source`.
-Source and default output paths are resolved relative to this repository,
-not a particular user's home directory. VS Code search paths use
-`${workspaceFolder}`; select the local Python interpreter in VS Code.
+Recreate `.venv` locally rather than copying it across machines. On Windows, use `python` and `.venv\Scripts\Activate.ps1` in PowerShell. All default paths resolve relative to the repository root.
+
+---
 
 ## Run
 
-The default command opens the simulation window and plays **40 simulated
-minutes in about 8 real minutes** at **5× speed**. The window shows the
-simulated time and playback speed. Press `Q` or `Esc` to stop early.
-Use `--time-scale` to change the playback speed; `--headless` runs without
-the window or playback delays.
+The default simulation opens an OpenCV window running **40 simulated minutes at 5× speed** (about 8 real minutes). Press `Q` or `Esc` to quit early, use `--time-scale` to adjust playback speed, or pass `--headless` for unpaced runs.
 
 ```sh
-python3 -B -m swarm_drone.simulation
+# Main simulation CLI (baseline, v1, v2, v3, rhta)
+python3 -B -m swarm_drone.simulation --algorithm rhta
+python3 -B -m swarm_drone.simulation --headless --minutes 1 --algorithm v3
+
+# Visual testers (5x playback by default; add --minutes 1 for a quick preview)
 python3 -B scripts/run_v3_visual.py
 python3 -B scripts/run_v3_hard_visual.py
-python3 -B -m swarm_drone.simulation --headless --minutes 1 --algorithm v2
+
+# Multi-algorithm comparison benchmarks
 python3 -B scripts/run_extreme_workload.py --seed 42 --no-traces
+python3 -B scripts/run_extreme_workload.py --seed 99 --no-traces
 python3 -B scripts/run_extreme_workload.py --workload hard --no-traces
-python3 -B scripts/run_random_workload.py --seeds 42 --no-decision-logs
+python3 -B scripts/run_random_workload.py --seeds 42 100 2026 --no-decision-logs --policies rhta
 python3 -B scripts/run_hard_workload.py
 ```
 
-Analyze the existing saved results without running simulations or tests:
+Analyze saved benchmark JSONs without running new simulations:
 
 ```sh
 python3 -B scripts/analysis.py
-python3 -B scripts/analysis.py --output results/analysis.md
+python3 -B scripts/analysis.py --input results/benchmarks/<report>.json --output results/analysis.md
 ```
 
-Use `--input path/to/report.json` to analyze another compact benchmark report.
-The analysis script never reads or creates full simulation logs.
+Default logs and benchmark reports are written to `results/logs/` and `results/benchmarks/` (override with `--log-dir` or `--output-dir`).
 
-The V3 visual tester opens the same window with V3 selected, ten drones, and
-three charging pads. It uses 5× playback by default. For a shorter visual test,
-run `python3 -B scripts/run_v3_visual.py --minutes 1` (about 12 real seconds).
-The window identifies the algorithm and shows drone movement, battery levels,
-delivery requests, and charging states. Reports are saved when the run ends.
+To import the simulator directly in Python:
 
-For a busy V3 stress test, run `python3 -B scripts/run_v3_hard_visual.py`.
-It starts with 30 packages, adds one every five simulated seconds, and injects
-bursts of ten every simulated minute: 899 requests over 40 minutes. Drones
-start at 32–50% battery, with heavy payloads and 45–120 second deadlines.
-Destinations stay on the visible map. The panel shows received requests,
-outcomes, airborne drones, charging drones, and the charging queue.
-Routes show current drone targets; completed/rejected/expired markers clear
-from the map. Playback defaults to 5× (about eight real minutes).
-At 5×, a one-minute preview takes about 12 real seconds. The panel shows
-real elapsed time and measured average speed; the final `Timing:` line and
-JSON report record actual speed separately from the requested speed.
-Playback draws between catch-up steps at up to 30 frames per second.
-Use `--minutes 1` for a short preview, or `--initial-packages 50 --burst-size 20`
-for more pressure. Reports retain the last five decisions per package.
+```python
+from swarm_drone import simulation, assignment
 
-The extreme runner and simulation CLI support baseline, V1, V2, and V3.
-You can also select V3 with `python3 -B -m swarm_drone.simulation --algorithm v3`.
-The older HARD/random runners currently expose baseline, V1, and V2.
-Default reports go to `results/logs/` or `results/benchmarks/`, even when a
-script is launched from another working directory. Explicit output directory
-options still override these defaults.
+assignment.schedule_packages(drones, packages, sim_time, charging_pads, "rhta")
+```
 
-Import simulator code with `from swarm_drone import simulation, assignment`.
-The scheduling entry point remains
-`assignment.schedule_packages(drones, packages, time, pads, algorithm)`.
+---
 
 ## Tests
 
 ```sh
+python3 -B -m unittest tests/test_assignment_rhta.py -v
+python3 -B -m unittest discover -s tests -p 'test_edge_cases_1_to_10.py'
+python3 -B -m unittest discover -s tests -p 'test_invariants.py'
 python3 -B -m unittest discover -s tests -p 'test_assignment_modules.py'
 python3 -B -m unittest discover -s tests -p 'test_assignment_v3.py'
-python3 -B -m unittest discover -s tests -p 'test_edge_cases*.py'
-python3 -B -m unittest discover -s tests -p 'test_invariants.py'
 python3 -B tests/test_simulation.py
 python3 -B tests/test_shock_log.py
 ```
 
-Discovery also includes `tests/legacy/`. Those 28 historical tests still call
-removed APIs such as `simulation.assign_packages_fsm`, so they currently error.
-They are retained for reference; repository reorganization does not repair or
-hide those failures. Use `test_assignment_modules.py` and `test_assignment_v3.py`
-as discovery patterns to run the current assignment tests separately.
-
-The preserved [historical README](docs/legacy_readme.md) and
-[change notes](docs/changes.md) describe earlier implementations; their old
-commands and feature claims may no longer apply. Previous V3 measurements are
-in [results/v3_workload_results.md](results/v3_workload_results.md).
+Note that `tests/legacy/` contains 28 older tests calling removed APIs (such as `simulation.assign_packages_fsm`) and is kept only for reference, and some older `test_assignment_v3.py` / `test_simulation.py` assertions still reflect pre-nonlinear battery expectations. For design history and earlier measurements, see [docs/changes.md](docs/changes.md) and [results/v3_workload_results.md](results/v3_workload_results.md).
