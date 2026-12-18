@@ -22,7 +22,7 @@ def _reserve_fraction(value):
 
 
 def _package_charge_target(drone, package, reserve_fraction):
-    from physics import calculate_required_target_battery
+    from ..physics import calculate_required_target_battery
     end_battery = reserve_fraction * drone.battery_capacity
     required_target = calculate_required_target_battery(package, drone.battery_capacity, end_battery)
     return min(drone.battery_capacity, required_target)

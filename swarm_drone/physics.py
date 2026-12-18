@@ -62,6 +62,9 @@ def get_base_consumption_rate(payload):
     payload_ratio = payload / FULL_PAYLOAD
     return empty_payload_rate + payload_ratio * (full_payload_rate - empty_payload_rate)
 
+def calculate_battery_consumption(time, payload):
+    return time * get_base_consumption_rate(payload)
+
 def project_battery_drop(start_battery, capacity, time, base_rate):
     # Analytical solution to: dB/dt = -base_rate * (1 + alpha * (1 - B/C)^2)
     if time <= 0:
@@ -169,7 +172,6 @@ def calculate_required_battery(drone, package):
     return drone.battery - batt_after_return
 
 def calculate_required_target_battery(package, capacity, end_battery):
-    from drone_sim import BASE
     to_package_pixels = math.sqrt((package.x - BASE[0])**2 + (package.y - BASE[1])**2)
     to_package_meters = pixels_to_meters(to_package_pixels)
     

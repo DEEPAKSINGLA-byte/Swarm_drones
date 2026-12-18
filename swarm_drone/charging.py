@@ -174,6 +174,7 @@ def plan_fleet_preparation(drones, packages, charging_pads, sim_time):
                 continue
             # Preserve the existing reserve policy but add 1% buffer to avoid floating point aborts
             target = min(required + 0.11 * drone.battery_capacity, drone.battery_capacity)
+            added_energy = max(0.0, target - drone.battery)
             charge_seconds = calculate_charge_time(drone.battery_capacity, drone.battery, target)
             pad = None
             start = sim_time

@@ -7,7 +7,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from swarm_drone import assignment
-from swarm_drone.assignment_algorithms import baseline, v1, v2, v3
+from swarm_drone.assignment_algorithms import baseline, v1, v2, v3, rhta
 from swarm_drone.drone_sim import BASE, DroneState, PackageState
 from swarm_drone.physics import calculate_required_battery
 
@@ -22,7 +22,7 @@ class TestAssignmentModules(unittest.TestCase):
         return drones, packages, {1: None, 2: None}
 
     def test_each_algorithm_has_its_own_scheduler(self):
-        self.assertEqual(set(assignment.ALGORITHMS), {"baseline", "v1", "v2", "v3"})
+        self.assertEqual(set(assignment.ALGORITHMS), {"baseline", "v1", "v2", "v3", "rhta"})
         for name, module in assignment.ALGORITHMS.items():
             with self.subTest(algorithm=name):
                 self.assertEqual(module.__name__, "swarm_drone.assignment_algorithms." + name)

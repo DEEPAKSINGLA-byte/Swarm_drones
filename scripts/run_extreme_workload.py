@@ -178,6 +178,7 @@ def run_comparison(duration=60 * 60.0, seed=42, workload="extreme",
     pkgs_v1 = manifest()
     pkgs_v2 = manifest()
     pkgs_v3 = manifest()
+    pkgs_rhta = manifest()
     wind_events = generate_wind_events(seed=seed, max_time=duration)
     
     print("Running Baseline (Greedy)...", flush=True)
@@ -192,11 +193,16 @@ def run_comparison(duration=60 * 60.0, seed=42, workload="extreme",
     print("Running Predictive Max-Coverage (V3)...", flush=True)
     res_v3 = run_single_algorithm("v3", pkgs_v3, wind_events, duration,
                                   {"min_reserve": min_reserve})
+
+    print("Running Receding Horizon (RHTA)...", flush=True)
+    res_rhta = run_single_algorithm("rhta", pkgs_rhta, wind_events, duration,
+                                    {"min_reserve": min_reserve})
     
     b_out = res_base["outcomes"]
     v1_out = res_v1["outcomes"]
     v_out = res_v2["outcomes"]
     v3_out = res_v3["outcomes"]
+    r_out = res_rhta["outcomes"]
     
     total_requests = len(pkgs_base)
     physically_impossible = 0
@@ -212,11 +218,13 @@ def run_comparison(duration=60 * 60.0, seed=42, workload="extreme",
     v1_ontime = v1_out['DELIVERED_ON_TIME']
     v_ontime = v_out['DELIVERED_ON_TIME']
     v3_ontime = v3_out['DELIVERED_ON_TIME']
+    r_ontime = r_out['DELIVERED_ON_TIME']
     
     b_pct = (b_ontime / feasible_requests) * 100.0 if feasible_requests else 0.0
     v1_pct = (v1_ontime / feasible_requests) * 100.0 if feasible_requests else 0.0
     v_pct = (v_ontime / feasible_requests) * 100.0 if feasible_requests else 0.0
     v3_pct = (v3_ontime / feasible_requests) * 100.0 if feasible_requests else 0.0
+    r_pct = (r_ontime / feasible_requests) * 100.0 if feasible_requests else 0.0
     
     print("\n========================================================")
     print("           ALGORITHM COMPARISON REPORT")
@@ -225,21 +233,21 @@ def run_comparison(duration=60 * 60.0, seed=42, workload="extreme",
     print(f"Physically impossible:        {physically_impossible}")
     print(f"Feasible requests:           {feasible_requests}\n")
     
-    print("| Metric             | Greedy             | Global (V1)        | Global (V2)        | Predictive (V3)    |")
-    print("| ------------------ | ------------------ | ------------------ | ------------------ | ------------------ |")
-    print(f"| On-time deliveries | {b_ontime:2d}/{feasible_requests} ({b_pct:4.1f}%) | {v1_ontime:2d}/{feasible_requests} ({v1_pct:4.1f}%) | {v_ontime:2d}/{feasible_requests} ({v_pct:4.1f}%) | {v3_ontime:2d}/{feasible_requests} ({v3_pct:4.1f}%) |")
-    print(f"| Expired            | {b_out['EXPIRED']:6d}             | {v1_out['EXPIRED']:6d}             | {v_out['EXPIRED']:6d}             | {v3_out['EXPIRED']:6d}             |")
-    print(f"| Rejected           | {b_out['REJECTED']:6d}             | {v1_out['REJECTED']:6d}             | {v_out['REJECTED']:6d}             | {v3_out['REJECTED']:6d}             |")
-    print(f"| Total energy       | {res_base['energy']:6.1f}             | {res_v1['energy']:6.1f}             | {res_v2['energy']:6.1f}             | {res_v3['energy']:6.1f}             |")
-    print(f"| Total distance     | {res_base['distance']:6.1f}             | {res_v1['distance']:6.1f}             | {res_v2['distance']:6.1f}             | {res_v3['distance']:6.1f}             |")
+    print("| Metric             | Greedy             | Global (V1)        | Global (V2)        | Predictive (V3)    | RHTA               |")
+    print("| ------------------ | ------------------ | ------------------ | ------------------ | ------------------ | ------------------ |")
+    print(f"| On-time deliveries | {b_ontime:2d}/{feasible_requests} ({b_pct:4.1f}%) | {v1_ontime:2d}/{feasible_requests} ({v1_pct:4.1f}%) | {v_ontime:2d}/{feasible_requests} ({v_pct:4.1f}%) | {v3_ontime:2d}/{feasible_requests} ({v3_pct:4.1f}%) | {r_ontime:2d}/{feasible_requests} ({r_pct:4.1f}%) |")
+    print(f"| Expired            | {b_out['EXPIRED']:6d}             | {v1_out['EXPIRED']:6d}             | {v_out['EXPIRED']:6d}             | {v3_out['EXPIRED']:6d}             | {r_out['EXPIRED']:6d}             |")
+    print(f"| Rejected           | {b_out['REJECTED']:6d}             | {v1_out['REJECTED']:6d}             | {v_out['REJECTED']:6d}             | {v3_out['REJECTED']:6d}             | {r_out['REJECTED']:6d}             |")
+    print(f"| Total energy       | {res_base['energy']:6.1f}             | {res_v1['energy']:6.1f}             | {res_v2['energy']:6.1f}             | {res_v3['energy']:6.1f}             | {res_rhta['energy']:6.1f}             |")
+    print(f"| Total distance     | {res_base['distance']:6.1f}             | {res_v1['distance']:6.1f}             | {res_v2['distance']:6.1f}             | {res_v3['distance']:6.1f}             | {res_rhta['distance']:6.1f}             |")
     for label, key in (("Peak charge queue", "peak_charging_queue"),
                        ("Peak airborne", "peak_airborne"),
                        ("Charge wait (s)", "charge_wait_seconds"),
                        ("Failed drones", "failed_drones")):
-        values = " | ".join(f"{result[key]:18.1f}" for result in (res_base, res_v1, res_v2, res_v3))
+        values = " | ".join(f"{result[key]:18.1f}" for result in (res_base, res_v1, res_v2, res_v3, res_rhta))
         print(f"| {label:18s} | {values} |")
     for status in ("PENDING", "ASSIGNED", "DELIVERED_LATE"):
-        values = " | ".join(f"{result['outcomes'][status]:18d}" for result in (res_base, res_v1, res_v2, res_v3))
+        values = " | ".join(f"{result['outcomes'][status]:18d}" for result in (res_base, res_v1, res_v2, res_v3, res_rhta))
         print(f"| {status:18s} | {values} |")
     
     if traces:
@@ -248,7 +256,7 @@ def run_comparison(duration=60 * 60.0, seed=42, workload="extreme",
         for pid in [19, 33, 49]:
             if pid in v3_pkgs:
                 print_package_trace(v3_pkgs[pid])
-    return {"baseline": res_base, "v1": res_v1, "v2": res_v2, "v3": res_v3}
+    return {"baseline": res_base, "v1": res_v1, "v2": res_v2, "v3": res_v3, "rhta": res_rhta}
 
 def save_comparison_report(results, duration, seed, workload, min_reserve,
                            directory=DEFAULT_BENCHMARK_DIR):

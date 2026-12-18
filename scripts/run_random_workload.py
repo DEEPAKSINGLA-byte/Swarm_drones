@@ -194,14 +194,18 @@ def run_benchmarks(seeds=FIXED_SEEDS, log_dir=DEFAULT_LOG_DIR, save_decisions=Tr
     def baseline_scheduler(d, p, t, c): assignment.schedule_packages(d, p, t, c, "baseline")
     def v1_scheduler(d, p, t, c): assignment.schedule_packages(d, p, t, c, "v1")
     def v2_scheduler(d, p, t, c): assignment.schedule_packages(d, p, t, c, "v2")
+    def v3_scheduler(d, p, t, c): assignment.schedule_packages(d, p, t, c, "v3")
+    def rhta_scheduler(d, p, t, c): assignment.schedule_packages(d, p, t, c, "rhta")
     available_policies = {
         "baseline": ("Baseline", baseline_scheduler),
         "v1": ("V1", v1_scheduler),
         "v2": ("V2", v2_scheduler),
+        "v3": ("V3", v3_scheduler),
+        "rhta": ("RHTA", rhta_scheduler),
     }
     if not policy_names or len(set(policy_names)) != len(policy_names) or any(
             name not in available_policies for name in policy_names):
-        raise ValueError("Choose distinct policies from baseline, v1, v2")
+        raise ValueError("Choose distinct policies from baseline, v1, v2, v3, rhta")
     policies = tuple(available_policies[name] for name in policy_names)
     results = []
     for seed in seeds:
@@ -243,8 +247,8 @@ if __name__ == "__main__":
     parser.add_argument("--seeds", nargs="+", type=int, default=list(FIXED_SEEDS))
     parser.add_argument("--log-dir", default=str(DEFAULT_LOG_DIR))
     parser.add_argument("--no-decision-logs", action="store_true")
-    parser.add_argument("--policies", nargs="+", choices=("baseline", "v1", "v2", "fsm"),
-                        default=["baseline", "v1", "v2"], help="Policies to run; FSM is opt-in")
+    parser.add_argument("--policies", nargs="+", choices=("baseline", "v1", "v2", "v3", "rhta"),
+                        default=["baseline", "v1", "v2"], help="Policies to run")
     args = parser.parse_args()
     if len(set(args.seeds)) != len(args.seeds):
         parser.error("Seeds must be distinct")

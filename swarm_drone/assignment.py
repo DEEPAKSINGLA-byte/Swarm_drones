@@ -1,5 +1,5 @@
 from .charging import manage_charging_infrastructure
-from .assignment_algorithms import baseline, v1, v2, v3
+from .assignment_algorithms import baseline, v1, v2, v3, rhta
 from .assignment_algorithms.common import ideal_feasibility
 from .assignment_algorithms.optimizer import find_max_coverage_assignment
 from .assignment_algorithms.v3 import (
@@ -12,7 +12,7 @@ from .assignment_algorithms.v3_charging import (
     _charge_duration, _candidate_pad_wait, _return_charging_forecast, _execute_v3_charging,
 )
 
-ALGORITHMS = {"baseline": baseline, "v1": v1, "v2": v2, "v3": v3}
+ALGORITHMS = {"baseline": baseline, "v1": v1, "v2": v2, "v3": v3, "rhta": rhta}
 
 
 def _algorithm_module(algorithm):
@@ -30,7 +30,7 @@ def candidate_details(drone, package, sim_time, allowed, plan=None, algorithm="v
                       all_packages=None, drones=None, charging_pads=None,
                       reserve_fraction=None):
     module = _algorithm_module(algorithm)
-    if algorithm == "v3":
+    if algorithm in ("v3", "rhta"):
         reserve_fraction = _reserve_fraction(reserve_fraction)
     return module.candidate_details(
         drone, package, sim_time, allowed, plan, algorithm, all_packages,
@@ -41,7 +41,7 @@ def candidate_details(drone, package, sim_time, allowed, plan=None, algorithm="v
 def build_cost_matrix(drones, packages, sim_time, algorithm, package_plans=None,
                       charging_pads=None, reserve_fraction=None):
     module = _algorithm_module(algorithm)
-    if algorithm == "v3":
+    if algorithm in ("v3", "rhta"):
         reserve_fraction = _reserve_fraction(reserve_fraction)
     return module.build_cost_matrix(
         drones, packages, sim_time, package_plans, charging_pads, reserve_fraction,
@@ -51,7 +51,7 @@ def build_cost_matrix(drones, packages, sim_time, algorithm, package_plans=None,
 def schedule_packages(drones, packages, sim_time, charging_pads, algorithm,
                       reserve_fraction=None, min_reserve=None):
     module = _algorithm_module(algorithm)
-    if algorithm == "v3":
+    if algorithm in ("v3", "rhta"):
         return module.schedule_packages(
             drones, packages, sim_time, charging_pads,
             reserve_fraction=_reserve_fraction(reserve_fraction),
